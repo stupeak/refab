@@ -1,5 +1,30 @@
 # Changelog
 
+## v1.2.0
+
+- Switched Refab identity tracking to lightweight JSON metadata on both sides:
+  local `.refab.json` sidecars and one Studio `Refab` JSON attribute.
+- Added `Moved` as a first-class sync state so renamed or moved content can keep
+  the same Refab id when metadata matches safely.
+- Added `refab.toml` multi-place config and simplified project layout so Rojo
+  project files can stay at the repo root while Refab content lives directly
+  under configured place folders.
+- Simplified `refab run`: it now loads the whole configured project, creates
+  `refab.toml` when possible, checks the installed Studio plugin, and supports
+  the short alias `refab r`.
+- Added CLI inspection and maintenance commands: `refab places`, `refab status`,
+  `refab scan`, `refab repair`, and `refab repair --check`.
+- `refab run` now checks metadata on startup, watches configured place folders,
+  and repairs safe sidecar issues after local file moves or renames.
+- Added optional `place_id` binding so the plugin can match the open Studio
+  place to the right local place and warn on mismatches.
+- Refined the plugin UI with compact To Roblox / To Local views, clearer place
+  selection, cleaner asset tree rows, and better status colors.
+- `To Local` moved assets now write the new file and remove the old file through
+  one CLI write operation.
+- `refab install-plugin` now writes a local `Refab.version` marker so future
+  `refab run` calls can detect when the installed plugin should be upgraded.
+
 ## v1.1.2
 
 - Fixed `To Roblox` showing already-applied local assets as changed after

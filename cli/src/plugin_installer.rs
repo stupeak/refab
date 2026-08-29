@@ -8,6 +8,7 @@ use std::{
 const RELEASE_OWNER: &str = "stupeak";
 const RELEASE_REPO: &str = "refab";
 const PLUGIN_FILE_NAME: &str = "Refab.rbxm";
+const VERSION_FILE_NAME: &str = "Refab.version";
 
 pub fn install_plugin() -> Result<PathBuf> {
     let url = plugin_download_url();
@@ -58,8 +59,41 @@ pub fn install_plugin() -> Result<PathBuf> {
             target.display()
         )
     })?;
+    fs::write(local_plugin_version_path()?, CLI_VERSION).with_context(|| {
+        format!(
+            "Could not write {VERSION_FILE_NAME}. The plugin was installed, but future automatic upgrade checks may reinstall it."
+        )
+    })?;
 
     Ok(target)
+}
+
+pub fn local_plugin_path() -> Result<PathBuf> {
+    Ok(roblox_plugins_dir()?.join(PLUGIN_FILE_NAME))
+}
+
+pub fn is_plugin_installed() -> bool {
+    local_plugin_path()
+        .map(|path| path.exists())
+        .unwrap_or(false)
+}
+
+pub fn installed_plugin_version() -> Option<String> {
+    let path = local_plugin_version_path().ok()?;
+    fs::read_to_string(path)
+        .ok()
+        .map(|version| version.trim().to_owned())
+        .filter(|version| !version.is_empty())
+}
+
+pub fn is_plugin_current() -> bool {
+    installed_plugin_version()
+        .map(|version| version == CLI_VERSION)
+        .unwrap_or(false)
+}
+
+fn local_plugin_version_path() -> Result<PathBuf> {
+    Ok(roblox_plugins_dir()?.join(VERSION_FILE_NAME))
 }
 
 fn plugin_download_url() -> String {

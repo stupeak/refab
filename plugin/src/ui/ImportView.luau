@@ -27,7 +27,7 @@ local function countAssets(assets: {AssetDefinition.AssetDefinition}): (number, 
 	for _, asset in assets do
 		if asset.status == "New" then
 			newCount += 1
-		elseif asset.status == "Changed" then
+		elseif asset.status == "Changed" or asset.status == "Moved" then
 			changedCount += 1
 		end
 	end

@@ -34,14 +34,18 @@ cargo run --quiet --manifest-path cli/Cargo.toml -- help
 
 Step "CLI project status"
 cargo run --quiet --manifest-path cli/Cargo.toml -- status | Out-Host
+cargo run --quiet --manifest-path cli/Cargo.toml -- places | Out-Host
 
 Step "CLI asset scan"
 cargo run --quiet --manifest-path cli/Cargo.toml -- scan | Out-Host
 
+Step "CLI metadata repair"
+cargo run --quiet --manifest-path cli/Cargo.toml -- repair --check | Out-Host
+
 Step "CLI run and stop"
 $process = Start-Process `
     -FilePath cargo `
-    -ArgumentList @("run", "--quiet", "--manifest-path", "cli/Cargo.toml", "--", "run") `
+    -ArgumentList @("run", "--quiet", "--manifest-path", "cli/Cargo.toml", "--", "r", "--no-plugin-check") `
     -WorkingDirectory $RepoRoot `
     -WindowStyle Hidden `
     -PassThru

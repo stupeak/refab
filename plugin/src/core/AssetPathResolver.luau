@@ -18,6 +18,13 @@ local function stripExtension(name: string): string
 	return (name:gsub("%.[rR][bB][xX][mM]$", ""):gsub("%.[rR][bB][xX][mM][xX]$", ""))
 end
 
+local function stripStoragePrefix(path: string): string
+	local normalized = path:gsub("\\", "/")
+	normalized = normalized:gsub("^places/[^/]+/content/", "")
+	normalized = normalized:gsub("^places/[^/]+/", "")
+	return normalized
+end
+
 function AssetPathResolver.getSupportedRoot(instance: Instance): Instance?
 	local current: Instance? = instance
 	while current and current ~= game do
@@ -29,19 +36,38 @@ function AssetPathResolver.getSupportedRoot(instance: Instance): Instance?
 	return nil
 end
 
+local function collectManagedPathSegments(instance: Instance, root: Instance): (boolean, {string}?, string?)
+	local segments = {}
+	local current: Instance? = instance
+	while current and current ~= root.Parent do
+		if current ~= instance and current ~= root and current.ClassName ~= "Folder" then
+			return false,
+				nil,
+				"Only Folder ancestors can become Refab paths. Select the parent asset instead, or move this asset under a Folder."
+		end
+
+		table.insert(segments, 1, current.Name)
+		current = current.Parent
+	end
+
+	return true, segments, nil
+end
+
 function AssetPathResolver.instanceToAssetPath(instance: Instance): (boolean, string?, string?)
 	local root = AssetPathResolver.getSupportedRoot(instance)
 	if not root then
 		return false, nil, "This asset is outside a supported root."
 	end
 
-	local segments = {}
-	local current: Instance? = instance
-	while current and current ~= root.Parent do
-		table.insert(segments, 1, sanitizeSegment(current.Name))
-		current = current.Parent
+	local ok, rawSegments, message = collectManagedPathSegments(instance, root)
+	if not ok or not rawSegments then
+		return false, nil, message
 	end
 
+	local segments = {}
+	for _, segment in rawSegments do
+		table.insert(segments, sanitizeSegment(segment))
+	end
 	local fileName = table.remove(segments)
 	if not fileName then
 		return false, nil, "Unable to resolve this asset path."
@@ -58,11 +84,9 @@ function AssetPathResolver.instanceToTargetPath(instance: Instance): (boolean, s
 		return false, nil, "This asset is outside a supported root."
 	end
 
-	local segments = {}
-	local current: Instance? = instance
-	while current and current ~= root.Parent do
-		table.insert(segments, 1, current.Name)
-		current = current.Parent
+	local ok, segments, message = collectManagedPathSegments(instance, root)
+	if not ok or not segments then
+		return false, nil, message
 	end
 
 	return true, table.concat(segments, "."), nil
@@ -71,23 +95,18 @@ end
 function AssetPathResolver.fileNameToAssetPath(fileName: string): string
 	local normalized = fileName:gsub("\\", "/")
 	normalized = normalized:gsub("^/+", "")
+	normalized = normalized:gsub("^content/", "")
+	normalized = normalized:gsub("^places/[^/]+/content/", "")
+	normalized = normalized:gsub("^places/[^/]+/", "")
 	if not normalized:match("%.rbxm$") and not normalized:match("%.rbxmx$") then
 		normalized ..= ".rbxm"
-	end
-
-	if not normalized:match("^" .. Settings.AssetsRootFolder .. "/") then
-		local guessedRoot = normalized:match("^([^/]+)/")
-		if guessedRoot and AssetScope.isSupportedRootName(guessedRoot) then
-			normalized = Settings.AssetsRootFolder .. "/" .. normalized
-		end
 	end
 
 	return normalized
 end
 
 function AssetPathResolver.assetPathToParent(assetPath: string): (boolean, Instance?, string?)
-	local normalized = assetPath:gsub("\\", "/")
-	normalized = normalized:gsub("^" .. Settings.AssetsRootFolder .. "/", "")
+	local normalized = stripStoragePrefix(assetPath)
 
 	local parts = {}
 	for part in normalized:gmatch("[^/]+") do
@@ -123,8 +142,7 @@ function AssetPathResolver.assetPathToParent(assetPath: string): (boolean, Insta
 end
 
 function AssetPathResolver.assetPathToName(assetPath: string): (boolean, string?, string?)
-	local normalized = assetPath:gsub("\\", "/")
-	normalized = normalized:gsub("^" .. Settings.AssetsRootFolder .. "/", "")
+	local normalized = stripStoragePrefix(assetPath)
 	local fileName = normalized:match("([^/]+)$")
 	if not fileName then
 		return false, nil, "Asset path must include a file name."
@@ -135,7 +153,7 @@ end
 
 function AssetPathResolver.fileNameToParentPath(fileName: string): string
 	local assetPath = AssetPathResolver.fileNameToAssetPath(fileName)
-	local normalized = assetPath:gsub("^" .. Settings.AssetsRootFolder .. "/", "")
+	local normalized = stripStoragePrefix(assetPath)
 	local fileOnly = normalized:match("([^/]+)$") or normalized
 	if fileOnly == normalized then
 		return ""

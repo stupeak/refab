@@ -1,10 +1,7 @@
 --!strict
 
-local Settings = require(script.Parent.Parent.config.Settings)
-
 export type ProjectConfig = {
 	projectRoot: string,
-	assetsFolder: string,
 }
 
 local ProjectSettings = {}
@@ -32,7 +29,6 @@ function ProjectSettings.new(plugin: Plugin)
 		_plugin = plugin,
 		_config = {
 			projectRoot = "",
-			assetsFolder = Settings.AssetsRootFolder,
 		} :: ProjectConfig,
 	}, ProjectSettings)
 end
@@ -41,29 +37,19 @@ function ProjectSettings:load(): ProjectConfig
 	local saved = self._plugin:GetSetting(settingKey())
 	if typeof(saved) == "table" then
 		local root = saved.projectRoot
-		local assetsFolder = saved.assetsFolder
 		if typeof(root) == "string" then
 			self._config.projectRoot = normalizeSlashes(trim(root))
-		end
-		if typeof(assetsFolder) == "string" and trim(assetsFolder) ~= "" then
-			self._config.assetsFolder = normalizeSlashes(trim(assetsFolder))
 		end
 	end
 
 	return self:get()
 end
 
-function ProjectSettings:save(projectRoot: string, assetsFolder: string?): ProjectConfig
+function ProjectSettings:save(projectRoot: string, _unused: string?): ProjectConfig
 	local root = normalizeSlashes(trim(projectRoot))
-	local folder = Settings.AssetsRootFolder
-	if assetsFolder and trim(assetsFolder) ~= "" then
-		folder = normalizeSlashes(trim(assetsFolder))
-	end
-	folder = folder:gsub("^/+", ""):gsub("/+$", "")
 
 	self._config = {
 		projectRoot = root,
-		assetsFolder = folder,
 	}
 
 	self._plugin:SetSetting(settingKey(), self._config)
@@ -73,14 +59,13 @@ end
 function ProjectSettings:get(): ProjectConfig
 	return {
 		projectRoot = self._config.projectRoot,
-		assetsFolder = self._config.assetsFolder,
 	}
 end
 
 function ProjectSettings:resolveAssetPath(assetPath: string): string
 	local config = self:get()
 	local normalizedAssetPath = normalizeSlashes(assetPath):gsub("^/+", "")
-	local projectAssetPath = config.assetsFolder .. "/" .. normalizedAssetPath
+	local projectAssetPath = normalizedAssetPath
 	if config.projectRoot == "" then
 		return projectAssetPath
 	end

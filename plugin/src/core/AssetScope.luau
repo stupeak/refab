@@ -34,7 +34,8 @@ end
 
 function AssetScope.isAssetPathInSupportedRoot(assetPath: string): boolean
 	local normalized = assetPath:gsub("\\", "/")
-	normalized = normalized:gsub("^" .. Settings.AssetsRootFolder .. "/", "")
+	normalized = normalized:gsub("^places/[^/]+/content/", "")
+	normalized = normalized:gsub("^places/[^/]+/", "")
 	local rootName = normalized:match("^([^/]+)/")
 	return rootName ~= nil and AssetScope.isSupportedRootName(rootName)
 end

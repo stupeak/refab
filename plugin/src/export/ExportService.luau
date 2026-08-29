@@ -64,23 +64,32 @@ function ExportService:getSelectionAssets(): {AssetDefinition.AssetDefinition}
 
 		if ok and resolved and assetPath and parentPathOrMessage then
 			local assetId = AssetRegistry.getAssetId(instance)
+			local previousSourcePath = AssetRegistry.getSourcePath(instance)
 			local fullPath = self._projectSettings:resolveAssetPath(assetPath)
 			local asset = AssetDefinition.fromInstance(instance, assetPath, parentPathOrMessage, fullPath, assetId)
-			local serializeOk, serializedOrError = pcall(function()
+			local comparePath = if assetId and previousSourcePath then previousSourcePath else assetPath
+			local serializeOk, serializedOrError = AssetRegistry.withSerializableMetadata(instance, comparePath, function()
 				return SerializationService:SerializeInstancesAsync({ instance })
 			end)
 			if serializeOk and typeof(serializedOrError) == "buffer" then
-				local compare = self._helperClient:compareAsset({
-					source = assetPath,
-					dataBase64 = Base64.encode(buffer.tostring(serializedOrError :: buffer)),
-				})
-				if compare.ok then
-					asset.status = helperStatusToAssetStatus(compare.status)
-					asset.managed = asset.status ~= "New"
-					asset.message = if compare.hash then "sha256 " .. string.sub(compare.hash, 1, 12) else nil
+				local encoded = Base64.encode(buffer.tostring(serializedOrError :: buffer))
+				if assetId and previousSourcePath and previousSourcePath ~= assetPath then
+					asset.status = "Moved"
+					asset.managed = true
+					asset.message = "Moved from " .. previousSourcePath
 				else
-					asset.status = "Warning"
-					asset.message = "Unable to compare with local library."
+					local compare = self._helperClient:compareAsset({
+						source = assetPath,
+						dataBase64 = encoded,
+					})
+					if compare.ok then
+						asset.status = helperStatusToAssetStatus(compare.status)
+						asset.managed = asset.status ~= "New"
+						asset.message = if compare.hash then "sha256 " .. string.sub(compare.hash, 1, 12) else nil
+					else
+						asset.status = "Warning"
+						asset.message = "Unable to compare with local library."
+					end
 				end
 			else
 				asset.status = "Warning"
@@ -123,11 +132,12 @@ function ExportService:exportSelected(assets: {AssetDefinition.AssetDefinition})
 				}
 			end
 
-			local assetId = AssetRegistry.register(asset.instance, asset.assetPath, targetPath)
+			local previousSourcePath = AssetRegistry.getSourcePath(asset.instance)
+			local assetId = AssetRegistry.ensureAssetId(asset.instance)
 			asset.assetId = assetId
 			asset.managed = true
 
-			local serializeOk, serializedOrError = pcall(function()
+			local serializeOk, serializedOrError = AssetRegistry.withSerializableMetadata(asset.instance, asset.assetPath, function()
 				return SerializationService:SerializeInstancesAsync({ asset.instance })
 			end)
 
@@ -143,6 +153,7 @@ function ExportService:exportSelected(assets: {AssetDefinition.AssetDefinition})
 			local writeResult = self._helperClient:writeAsset({
 				id = assetId,
 				source = asset.assetPath,
+				previousSource = if previousSourcePath and previousSourcePath ~= asset.assetPath then previousSourcePath else nil,
 				target = targetPath,
 				className = asset.className,
 				name = asset.name,
@@ -156,6 +167,9 @@ function ExportService:exportSelected(assets: {AssetDefinition.AssetDefinition})
 					count = exported,
 				}
 			end
+
+			local localHash = if writeResult.asset then writeResult.asset.hash else nil
+			AssetRegistry.register(asset.instance, asset.assetPath, localHash)
 
 			exported += 1
 		end
@@ -190,7 +204,7 @@ function ExportService:exportSelectedWithPrompt(assets: {AssetDefinition.AssetDe
 				}
 			end
 
-			local assetId = AssetRegistry.register(asset.instance, asset.assetPath, targetPath)
+			local assetId = AssetRegistry.register(asset.instance, asset.assetPath, nil)
 			asset.assetId = assetId
 			asset.managed = true
 

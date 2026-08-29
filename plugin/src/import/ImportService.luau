@@ -40,7 +40,8 @@ end
 
 local function splitAssetPath(assetPath: string): {string}
 	local normalized = assetPath:gsub("\\", "/")
-	normalized = normalized:gsub("^" .. Settings.AssetsRootFolder .. "/", "")
+	normalized = normalized:gsub("^places/[^/]+/content/", "")
+	normalized = normalized:gsub("^places/[^/]+/", "")
 	local parts = {}
 	for part in normalized:gmatch("[^/]+") do
 		table.insert(parts, part)
@@ -67,6 +68,58 @@ local function findExistingTarget(assetPath: string): Instance?
 	end
 
 	return current:FindFirstChild(stripExtension(parts[#parts]))
+end
+
+local function findManagedInstanceByAssetId(assetId: string): Instance?
+	if assetId == "" then
+		return nil
+	end
+
+	for _, rootName in AssetScope.getSupportedRootNames() do
+		local root = game:FindFirstChild(rootName)
+		if not root then
+			continue
+		end
+
+		for _, instance in root:GetDescendants() do
+			if AssetRegistry.getAssetId(instance) == assetId then
+				return instance
+			end
+		end
+	end
+
+	return nil
+end
+
+local function isMetadataAssetId(assetId: string?, source: string): boolean
+	return typeof(assetId) == "string" and assetId ~= "" and assetId ~= source
+end
+
+local function readLocalAssetId(helperClient: any, source: string): string?
+	local readOk, dataBase64 = helperClient:readAsset(source)
+	if not readOk or not dataBase64 then
+		return nil
+	end
+
+	local binary = Base64.decode(dataBase64)
+	local serialized = buffer.fromstring(binary)
+	local deserializeOk, deserializedOrError = pcall(function()
+		return SerializationService:DeserializeInstancesAsync(serialized)
+	end)
+
+	if not deserializeOk or typeof(deserializedOrError) ~= "table" then
+		return nil
+	end
+
+	local assetId: string? = nil
+	for _, instance in deserializedOrError :: {Instance} do
+		if not assetId then
+			assetId = AssetRegistry.getAssetId(instance)
+		end
+		instance:Destroy()
+	end
+
+	return assetId
 end
 
 local function beginRecording(): any?
@@ -128,7 +181,7 @@ local function compareLocalAssetToRoblox(helperClient: any, source: string, loca
 		return "Ready", "sha256 " .. string.sub(localHash :: string, 1, 12)
 	end
 
-	local serializeOk, serializedOrError = pcall(function()
+	local serializeOk, serializedOrError = AssetRegistry.withSerializableMetadata(existingTarget, source, function()
 		return SerializationService:SerializeInstancesAsync({ existingTarget })
 	end)
 	if not serializeOk or typeof(serializedOrError) ~= "buffer" then
@@ -182,7 +235,23 @@ function ImportService:listHelperAssets(): ({AssetDefinition.AssetDefinition}, s
 		end
 
 		local existingTarget = findExistingTarget(source)
+		local moveMessage: string? = nil
+		if not existingTarget then
+			local localAssetId = if isMetadataAssetId(helperAsset.id, source)
+				then helperAsset.id
+				else readLocalAssetId(self._helperClient, source)
+			if localAssetId then
+				existingTarget = findManagedInstanceByAssetId(localAssetId)
+				if existingTarget then
+					moveMessage = "Moved from " .. (AssetRegistry.getSourcePath(existingTarget) or existingTarget:GetFullName())
+				end
+			end
+		end
 		local status, compareMessage = compareLocalAssetToRoblox(self._helperClient, source, helperAsset.hash, existingTarget)
+		if moveMessage then
+			status = "Moved"
+			compareMessage = moveMessage
+		end
 		if status == "Ready" then
 			continue
 		end
@@ -286,16 +355,44 @@ function ImportService:importSelectedFromHelper(assets: {AssetDefinition.AssetDe
 			if existing then
 				existing:Destroy()
 			end
+			local incomingAssetId = AssetRegistry.getAssetId(targetInstance)
+			local metadataAssetId = if helperAsset and isMetadataAssetId(helperAsset.id, asset.assetPath)
+				then helperAsset.id
+				else incomingAssetId
+			if metadataAssetId then
+				local movedExisting = findManagedInstanceByAssetId(metadataAssetId)
+				if movedExisting and movedExisting.Parent then
+					movedExisting:Destroy()
+				end
+			end
 			targetInstance.Parent = parent
-			if helperAsset and helperAsset.id then
-				local targetPath = helperAsset.target or ""
-				AssetRegistry.register(targetInstance, asset.assetPath, targetPath, helperAsset.hash)
+			if helperAsset then
+				if metadataAssetId then
+					AssetRegistry.registerWithId(targetInstance, metadataAssetId, asset.assetPath, helperAsset.hash)
+				else
+					AssetRegistry.register(targetInstance, asset.assetPath, helperAsset.hash)
+				end
 			end
 		end)
 
 		if not applyOk then
 			appendFailure(failures, asset.assetPath, "Failed to apply: " .. tostring(applyError))
 			continue
+		end
+
+		if helperAsset then
+			local appliedAssetId = AssetRegistry.getAssetId(targetInstance)
+			if appliedAssetId then
+				local metadataResult = self._helperClient:writeMetadata({
+					source = asset.assetPath,
+					id = appliedAssetId,
+					className = targetInstance.ClassName,
+				})
+				if not metadataResult.ok then
+					appendFailure(failures, asset.assetPath, "Applied asset but failed to update local metadata: " .. tostring(metadataResult.message))
+					continue
+				end
+			end
 		end
 
 		imported += 1

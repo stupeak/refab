@@ -1,0 +1,6 @@
+[places.place1]
+root = "places/place1"
+
+[places.place2]
+root = "places/place2"
+place_id = 138637457008999

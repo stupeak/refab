@@ -4,12 +4,14 @@ local StudioService = game:GetService("StudioService")
 
 local Checkbox = require(script.Parent.Checkbox)
 local AssetDefinition = require(script.Parent.Parent.Parent.core.AssetDefinition)
+local Settings = require(script.Parent.Parent.Parent.config.Settings)
 
 local AssetList = {}
 
 local PRIMARY_TEXT_SIZE = 14
 local SECONDARY_TEXT_SIZE = 12
 local BADGE_TEXT_SIZE = 10
+local TREE_INDENT = 16
 
 export type Handle = {
 	root: ScrollingFrame,
@@ -23,6 +25,8 @@ local function statusColor(status: AssetDefinition.AssetStatus): Color3
 		return Color3.fromRGB(36, 132, 82)
 	elseif status == "Changed" then
 		return Color3.fromRGB(180, 128, 24)
+	elseif status == "Moved" then
+		return Color3.fromRGB(42, 111, 176)
 	elseif status == "Warning" then
 		return Color3.fromRGB(150, 98, 32)
 	end
@@ -31,13 +35,15 @@ end
 
 local function statusBackground(status: AssetDefinition.AssetStatus): Color3
 	if status == "New" then
-		return Color3.fromRGB(232, 247, 238)
+		return Color3.fromRGB(224, 246, 234)
 	elseif status == "Changed" then
-		return Color3.fromRGB(255, 247, 222)
+		return Color3.fromRGB(255, 241, 202)
+	elseif status == "Moved" then
+		return Color3.fromRGB(224, 239, 255)
 	elseif status == "Error" then
-		return Color3.fromRGB(255, 240, 226)
+		return Color3.fromRGB(255, 230, 214)
 	end
-	return Color3.fromRGB(250, 250, 250)
+	return Color3.fromRGB(238, 238, 238)
 end
 
 local function displayPath(asset: AssetDefinition.AssetDefinition): string
@@ -45,9 +51,10 @@ local function displayPath(asset: AssetDefinition.AssetDefinition): string
 	if path == "" then
 		return asset.message or ""
 	end
-	if path:sub(1, 7) ~= "assets/" then
-		path = "assets/" .. path
-	end
+	path = path:gsub("\\", "/")
+	path = path:gsub("^places/[^/]+/content/", "")
+	path = path:gsub("^places/[^/]+/", "")
+	path = path:gsub("^content/", "")
 	return path
 end
 
@@ -69,8 +76,94 @@ local function splitPath(path: string): {string}
 	return parts
 end
 
+local function uiAssetTexture(assetName: string): string?
+	if typeof(Settings.AssetListArrowImage) == "string" and Settings.AssetListArrowImage ~= "" then
+		return Settings.AssetListArrowImage
+	end
+
+	local assetsFolder = script.Parent:FindFirstChild("assets")
+	if not assetsFolder then
+		return nil
+	end
+
+	local asset = assetsFolder:FindFirstChild(assetName) or assetsFolder:FindFirstChild(assetName .. ".png")
+	if not asset then
+		return nil
+	end
+
+	local ok, texture = pcall(function()
+		return (asset :: any).Texture
+	end)
+	if ok and typeof(texture) == "string" and texture ~= "" then
+		return texture
+	end
+
+	local okImage, image = pcall(function()
+		return (asset :: any).Image
+	end)
+	if okImage and typeof(image) == "string" and image ~= "" then
+		return image
+	end
+
+	return nil
+end
+
+local function createDisclosure(parent: Instance, collapsed: boolean): GuiObject
+	local texture = uiAssetTexture("arrow")
+	if texture then
+		local image = Instance.new("ImageLabel")
+		image.Name = "Disclosure"
+		image.Size = UDim2.new(0, 12, 0, 12)
+		image.BackgroundTransparency = 1
+		image.Image = texture
+		image.ImageColor3 = Color3.fromRGB(70, 70, 70)
+		image.Rotation = if collapsed then -90 else 0
+		image.ScaleType = Enum.ScaleType.Fit
+		image.Parent = parent
+		return image
+	end
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Disclosure"
+	label.Size = UDim2.new(0, 12, 0, 12)
+	label.BackgroundTransparency = 1
+	label.Text = "▼"
+	label.Rotation = if collapsed then -90 else 0
+	label.TextXAlignment = Enum.TextXAlignment.Center
+	label.TextYAlignment = Enum.TextYAlignment.Center
+	label.TextColor3 = Color3.fromRGB(80, 80, 80)
+	label.TextSize = 10
+	label.Font = Enum.Font.SourceSansSemibold
+	label.Parent = parent
+	return label
+end
+
+local function addTreeGuides(parent: GuiObject, depth: number, indent: number, height: number)
+	for level = 1, depth do
+		local x = 17 + (level - 1) * TREE_INDENT
+		local line = Instance.new("Frame")
+		line.Name = "TreeGuide"
+		line.Position = UDim2.new(0, x, 0, 0)
+		line.Size = UDim2.new(0, 1, 1, 0)
+		line.BackgroundColor3 = Color3.fromRGB(220, 220, 220)
+		line.BorderSizePixel = 0
+		line.Parent = parent
+	end
+
+	if depth > 0 then
+		local branch = Instance.new("Frame")
+		branch.Name = "TreeBranch"
+		branch.Position = UDim2.new(0, 17 + (depth - 1) * TREE_INDENT, 0, math.floor(height / 2))
+		branch.Size = UDim2.new(0, math.max(indent - (depth - 1) * TREE_INDENT - 8, 8), 0, 1)
+		branch.BackgroundColor3 = Color3.fromRGB(220, 220, 220)
+		branch.BorderSizePixel = 0
+		branch.Parent = parent
+	end
+end
+
 local function classNameFromFolderPath(path: string): string
-	local serviceName = path:match("^assets/([^/]+)$")
+	local normalized = path:gsub("^places/[^/]+/content/", ""):gsub("^places/[^/]+/", "")
+	local serviceName = normalized:match("^([^/]+)$")
 	if serviceName then
 		return serviceName
 	end
@@ -82,7 +175,9 @@ local function classNameFromAsset(asset: AssetDefinition.AssetDefinition): strin
 		return asset.className
 	end
 
-	local rootName = displayPath(asset):match("^assets/([^/]+)/")
+	local path = displayPath(asset):gsub("^places/[^/]+/content/", ""):gsub("^places/[^/]+/", "")
+	path = path:gsub("^content/", "")
+	local rootName = path:match("^([^/]+)/")
 	if rootName == "StarterGui" then
 		return "ScreenGui"
 	elseif rootName == "StarterPack" then
@@ -174,8 +269,10 @@ end
 
 local function statusRank(status: AssetDefinition.AssetStatus): number
 	if status == "Error" then
-		return 5
+		return 6
 	elseif status == "Changed" then
+		return 5
+	elseif status == "Moved" then
 		return 4
 	elseif status == "New" then
 		return 3
@@ -190,6 +287,8 @@ local function statusBadgeText(status: AssetDefinition.AssetStatus): string
 		return "NEW"
 	elseif status == "Changed" then
 		return "CHANGED"
+	elseif status == "Moved" then
+		return "MOVED"
 	elseif status == "Error" then
 		return "ISSUE"
 	elseif status == "Warning" then
@@ -213,7 +312,7 @@ function AssetList.create(emptyMessage: string?): Handle
 	root.AutomaticCanvasSize = Enum.AutomaticSize.Y
 
 	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 6)
+	layout.Padding = UDim.new(0, 0)
 	layout.SortOrder = Enum.SortOrder.LayoutOrder
 	layout.Parent = root
 
@@ -249,23 +348,30 @@ function AssetList.create(emptyMessage: string?): Handle
 		local header = Instance.new("TextButton")
 		header.Name = "TreeFolder"
 		header.LayoutOrder = index
-		header.Size = UDim2.new(1, -16, 0, 24)
-		header.BackgroundColor3 = statusBackground(folderStatus)
-		header.BorderColor3 = statusColor(folderStatus)
-		header.BorderSizePixel = 1
+		header.Size = UDim2.new(1, -16, 0, 26)
+		header.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		header.BorderColor3 = Color3.fromRGB(220, 220, 220)
+		header.BorderSizePixel = 0
 		header.AutoButtonColor = true
 		header.Text = ""
 		header.Parent = root
 
-		local headerCorner = Instance.new("UICorner")
-		headerCorner.CornerRadius = UDim.new(0, 8)
-		headerCorner.Parent = header
+		local bottomLine = Instance.new("Frame")
+		bottomLine.Name = "BottomLine"
+		bottomLine.AnchorPoint = Vector2.new(0, 1)
+		bottomLine.Position = UDim2.new(0, 0, 1, 0)
+		bottomLine.Size = UDim2.new(1, 0, 0, 1)
+		bottomLine.BackgroundColor3 = Color3.fromRGB(232, 232, 232)
+		bottomLine.BorderSizePixel = 0
+		bottomLine.Parent = header
 
-		local indent = math.min(depth, 7) * 16
+		local indent = math.min(depth, 7) * TREE_INDENT
+		addTreeGuides(header, depth, indent, 26)
 
 		local stripe = Instance.new("Frame")
 		stripe.Name = "StatusStripe"
-		stripe.Size = UDim2.new(0, 4, 1, 0)
+		stripe.Position = UDim2.new(0, 0, 0, 5)
+		stripe.Size = UDim2.new(0, 3, 1, -10)
 		stripe.BackgroundColor3 = statusColor(folderStatus)
 		stripe.BorderSizePixel = 0
 		stripe.Parent = header
@@ -280,17 +386,9 @@ function AssetList.create(emptyMessage: string?): Handle
 			render()
 		end)
 
-		local arrow = Instance.new("TextLabel")
+		local arrow = createDisclosure(header, collapsed[path] == true)
 		arrow.Name = "Arrow"
-		arrow.Position = UDim2.new(0, 34 + indent, 0, 0)
-		arrow.Size = UDim2.new(0, 16, 1, 0)
-		arrow.BackgroundTransparency = 1
-		arrow.Text = if collapsed[path] then ">" else "v"
-		arrow.TextXAlignment = Enum.TextXAlignment.Left
-		arrow.TextColor3 = Color3.fromRGB(80, 80, 80)
-		arrow.TextSize = 12
-		arrow.Font = Enum.Font.SourceSansSemibold
-		arrow.Parent = header
+		arrow.Position = UDim2.new(0, 34 + indent, 0.5, -6)
 
 		local icon = createClassIcon(classNameFromFolderPath(path), header)
 		icon.Position = UDim2.new(0, 50 + indent, 0.5, -8)
@@ -314,10 +412,10 @@ function AssetList.create(emptyMessage: string?): Handle
 		badge.AnchorPoint = Vector2.new(1, 0.5)
 		badge.Position = UDim2.new(1, -8, 0.5, 0)
 		badge.Size = UDim2.new(0, 56, 0, 16)
-		badge.BackgroundColor3 = statusColor(folderStatus)
+		badge.BackgroundColor3 = statusBackground(folderStatus)
 		badge.BorderSizePixel = 0
 		badge.Text = statusBadgeText(folderStatus)
-		badge.TextColor3 = Color3.fromRGB(255, 255, 255)
+		badge.TextColor3 = Color3.fromRGB(30, 30, 30)
 		badge.TextSize = BADGE_TEXT_SIZE
 		badge.Font = Enum.Font.SourceSansBold
 		badge.Parent = header
@@ -325,6 +423,12 @@ function AssetList.create(emptyMessage: string?): Handle
 		local badgeCorner = Instance.new("UICorner")
 		badgeCorner.CornerRadius = UDim.new(0, 8)
 		badgeCorner.Parent = badge
+
+		local badgeStroke = Instance.new("UIStroke")
+		badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		badgeStroke.Color = statusColor(folderStatus)
+		badgeStroke.Thickness = 1
+		badgeStroke.Parent = badge
 
 		header.MouseButton1Click:Connect(function()
 			collapsed[path] = not collapsed[path]
@@ -337,26 +441,34 @@ function AssetList.create(emptyMessage: string?): Handle
 		row.Name = "AssetRow"
 		row.LayoutOrder = index
 		row.Size = UDim2.new(1, -16, 0, 44)
-		row.BackgroundColor3 = statusBackground(asset.status)
-		row.BorderColor3 = statusColor(asset.status)
-		row.BorderSizePixel = 1
+		row.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+		row.BorderColor3 = Color3.fromRGB(220, 220, 220)
+		row.BorderSizePixel = 0
 		row.AutoButtonColor = true
 		row.Text = ""
 		row.Parent = root
 
+		local indent = math.min(depth, 5) * TREE_INDENT
+		addTreeGuides(row, depth, indent, 44)
+
+		local bottomLine = Instance.new("Frame")
+		bottomLine.Name = "BottomLine"
+		bottomLine.AnchorPoint = Vector2.new(0, 1)
+		bottomLine.Position = UDim2.new(0, 0, 1, 0)
+		bottomLine.Size = UDim2.new(1, 0, 0, 1)
+		bottomLine.BackgroundColor3 = Color3.fromRGB(232, 232, 232)
+		bottomLine.BorderSizePixel = 0
+		bottomLine.Parent = row
+
 		local stripe = Instance.new("Frame")
 		stripe.Name = "StatusStripe"
-		stripe.Size = UDim2.new(0, 5, 1, 0)
+		stripe.Position = UDim2.new(0, 0, 0, 7)
+		stripe.Size = UDim2.new(0, 3, 1, -14)
 		stripe.BackgroundColor3 = statusColor(asset.status)
 		stripe.BorderSizePixel = 0
 		stripe.Parent = row
 
-		local corner = Instance.new("UICorner")
-		corner.CornerRadius = UDim.new(0, 8)
-		corner.Parent = row
-
 		local checkbox = Checkbox.create(asset.selected)
-		local indent = math.min(depth, 5) * 14
 		checkbox.root.Position = UDim2.new(0, 10 + indent, 0, 14)
 		checkbox.root.Parent = row
 		checkbox.onChanged:Connect(function(checked: boolean)
@@ -403,10 +515,10 @@ function AssetList.create(emptyMessage: string?): Handle
 		badge.Name = "StatusBadge"
 		badge.Position = UDim2.new(1, -66, 0, 7)
 		badge.Size = UDim2.new(0, 56, 0, 16)
-		badge.BackgroundColor3 = statusColor(asset.status)
+		badge.BackgroundColor3 = statusBackground(asset.status)
 		badge.BorderSizePixel = 0
 		badge.Text = statusBadgeText(asset.status)
-		badge.TextColor3 = Color3.fromRGB(255, 255, 255)
+		badge.TextColor3 = Color3.fromRGB(30, 30, 30)
 		badge.TextSize = BADGE_TEXT_SIZE
 		badge.Font = Enum.Font.SourceSansBold
 		badge.Parent = row
@@ -414,6 +526,12 @@ function AssetList.create(emptyMessage: string?): Handle
 		local badgeCorner = Instance.new("UICorner")
 		badgeCorner.CornerRadius = UDim.new(0, 8)
 		badgeCorner.Parent = badge
+
+		local badgeStroke = Instance.new("UIStroke")
+		badgeStroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+		badgeStroke.Color = statusColor(asset.status)
+		badgeStroke.Thickness = 1
+		badgeStroke.Parent = badge
 
 		local path = Instance.new("TextLabel")
 		path.Name = "Path"

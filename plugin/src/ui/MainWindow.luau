@@ -18,13 +18,21 @@ export type MainWindow = typeof(setmetatable({} :: {
 	_statePanel: Frame,
 	_stateTitle: TextLabel,
 	_stateBody: TextLabel,
+	_stateActions: Frame,
+	_stateCancelButton: TextButton,
+	_stateConfirmButton: TextButton,
 	_exportTab: TextButton,
 	_importTab: TextButton,
 	_helperState: TextLabel,
 	_helperProject: TextLabel,
-	_helperAssets: TextLabel,
+	_placeLabel: TextLabel,
+	_placeButton: TextButton,
+	_placeMenu: Frame,
 	_connectButton: TextButton,
 	_connected: boolean,
+	_places: {any},
+	_selectedPlaceName: string?,
+	_confirmedPlaceMismatches: {[string]: boolean},
 	_refreshHelper: (() -> ())?,
 	_mode: "Export" | "Import",
 }, MainWindow))
@@ -165,10 +173,107 @@ local function createLabel(text: string, size: number?, bold: boolean?): TextLab
 	return label
 end
 
+local function normalizePlaceName(value: string): string
+	return string.lower(value:gsub("%s+", ""):gsub("[^%w_%-]", ""))
+end
+
+local function chooseDefaultPlace(places: {any}?): string?
+	if typeof(places) ~= "table" or #places == 0 then
+		return nil
+	end
+
+	local placeId = game.PlaceId
+	if placeId ~= 0 then
+		for _, place in places do
+			if tonumber(place.placeId) == placeId then
+				return place.name
+			end
+		end
+	end
+
+	local gameName = normalizePlaceName(game.Name)
+	for _, place in places do
+		if normalizePlaceName(tostring(place.name or "")) == gameName then
+			return place.name
+		end
+	end
+
+	if #places == 1 then
+		return places[1].name
+	end
+
+	return nil
+end
+
+local function findPlaceIndex(places: {any}, placeName: string?): number
+	for index, place in places do
+		if place.name == placeName then
+			return index
+		end
+	end
+	return 0
+end
+
+local function findPlaceByName(places: {any}, placeName: string?): any?
+	for _, place in places do
+		if place.name == placeName then
+			return place
+		end
+	end
+	return nil
+end
+
+local function placeIdMismatch(place: any?): string?
+	if not place or game.PlaceId == 0 then
+		return nil
+	end
+
+	local configuredPlaceId = tonumber(place.placeId)
+	if configuredPlaceId and configuredPlaceId ~= game.PlaceId then
+		return "This Studio place is " .. tostring(game.PlaceId)
+			.. ", but "
+			.. tostring(place.name)
+			.. " is bound to "
+			.. tostring(configuredPlaceId)
+			.. " in refab.toml. You may be connected to the wrong place."
+	end
+
+	return nil
+end
+
+local function metadataIssueMessage(metadata: any?): string?
+	if typeof(metadata) ~= "table" then
+		return nil
+	end
+	if metadata.ok == true then
+		return nil
+	end
+
+	local missing = tonumber(metadata.missing) or 0
+	local orphan = tonumber(metadata.orphan) or 0
+	local invalid = tonumber(metadata.invalid) or 0
+	local changed = tonumber(metadata.changed) or 0
+	local total = missing + orphan + invalid + changed
+	if total == 0 then
+		return nil
+	end
+
+	return "Local metadata needs repair. Run refab repair."
+end
+
 local function addCorner(parent: GuiObject, radius: number)
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, radius)
 	corner.Parent = parent
+end
+
+local function addStroke(parent: GuiObject, color: Color3, thickness: number?)
+	local stroke = Instance.new("UIStroke")
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Color = color
+	stroke.Thickness = thickness or 1
+	stroke.Parent = parent
+	return stroke
 end
 
 local function formatConnectIssue(rawMessage: string?): string
@@ -241,7 +346,7 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 	local helperFrame = Instance.new("Frame")
 	helperFrame.Name = "HelperPanel"
 	helperFrame.Position = UDim2.new(0, 0, 0, 0)
-	helperFrame.Size = UDim2.new(1, 0, 0, 58)
+	helperFrame.Size = UDim2.new(1, 0, 0, 64)
 	helperFrame.BackgroundColor3 = Color3.fromRGB(238, 238, 238)
 	helperFrame.BorderColor3 = Color3.fromRGB(205, 205, 205)
 	helperFrame.BorderSizePixel = 1
@@ -271,15 +376,51 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 	helperProject.Size = UDim2.new(1, -112, 0, 18)
 	helperProject.Parent = helperFrame
 
-	local helperAssets = createLabel("Assets: -", 13, false)
-	helperAssets.Position = UDim2.new(1, -104, 0, 34)
-	helperAssets.Size = UDim2.new(1, 0, 0, 18)
-	helperAssets.TextXAlignment = Enum.TextXAlignment.Right
-	helperAssets.Parent = helperFrame
+	local placeLabel = createLabel("Place", 12, true)
+	placeLabel.Position = UDim2.new(0, 0, 0, 40)
+	placeLabel.Size = UDim2.new(0, 38, 0, 18)
+	placeLabel.TextColor3 = Color3.fromRGB(85, 85, 85)
+	placeLabel.Visible = false
+	placeLabel.Parent = helperFrame
+
+	local placeButton = Button.create({ text = "-", height = 24 })
+	placeButton.Position = UDim2.new(0, 42, 0, 37)
+	placeButton.Size = UDim2.new(1, -154, 0, 24)
+	placeButton.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	placeButton.BorderColor3 = Color3.fromRGB(175, 175, 175)
+	placeButton.TextColor3 = Color3.fromRGB(45, 45, 45)
+	placeButton.TextSize = 13
+	placeButton.TextXAlignment = Enum.TextXAlignment.Left
+	placeButton.Visible = false
+	placeButton.Parent = helperFrame
+	addStroke(placeButton, Color3.fromRGB(158, 158, 158), 1)
+
+	local placeButtonPadding = Instance.new("UIPadding")
+	placeButtonPadding.PaddingLeft = UDim.new(0, 8)
+	placeButtonPadding.PaddingRight = UDim.new(0, 8)
+	placeButtonPadding.Parent = placeButton
+
+	local placeMenu = Instance.new("Frame")
+	placeMenu.Name = "PlaceMenu"
+	placeMenu.Position = UDim2.new(0, 54, 0, 78)
+	placeMenu.Size = UDim2.new(1, -166, 0, 0)
+	placeMenu.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+	placeMenu.BorderColor3 = Color3.fromRGB(190, 190, 190)
+	placeMenu.BorderSizePixel = 1
+	placeMenu.Visible = false
+	placeMenu.ZIndex = 20
+	placeMenu.Parent = root
+	addCorner(placeMenu, 8)
+	addStroke(placeMenu, Color3.fromRGB(158, 158, 158), 1)
+
+	local placeMenuLayout = Instance.new("UIListLayout")
+	placeMenuLayout.FillDirection = Enum.FillDirection.Vertical
+	placeMenuLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	placeMenuLayout.Parent = placeMenu
 
 	local tabs = Instance.new("Frame")
 	tabs.Name = "Tabs"
-	tabs.Position = UDim2.new(0, 0, 0, 66)
+	tabs.Position = UDim2.new(0, 0, 0, 72)
 	tabs.Size = UDim2.new(1, 0, 0, 28)
 	tabs.BackgroundTransparency = 1
 	tabs.Visible = false
@@ -299,16 +440,16 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 
 	local content = Instance.new("Frame")
 	content.Name = "Content"
-	content.Position = UDim2.new(0, 0, 0, 104)
-	content.Size = UDim2.new(1, 0, 1, -104)
+	content.Position = UDim2.new(0, 0, 0, 110)
+	content.Size = UDim2.new(1, 0, 1, -110)
 	content.BackgroundTransparency = 1
 	content.Visible = false
 	content.Parent = root
 
 	local statePanel = Instance.new("Frame")
 	statePanel.Name = "StatePanel"
-	statePanel.Position = UDim2.new(0, 0, 0, 104)
-	statePanel.Size = UDim2.new(1, 0, 1, -104)
+	statePanel.Position = UDim2.new(0, 0, 0, 110)
+	statePanel.Size = UDim2.new(1, 0, 1, -110)
 	statePanel.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
 	statePanel.BorderColor3 = Color3.fromRGB(205, 205, 205)
 	statePanel.BorderSizePixel = 1
@@ -316,11 +457,26 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 	statePanel.Parent = root
 	addCorner(statePanel, 10)
 
+	local stateContent = Instance.new("Frame")
+	stateContent.Name = "Content"
+	stateContent.AnchorPoint = Vector2.new(0.5, 0.5)
+	stateContent.Position = UDim2.fromScale(0.5, 0.5)
+	stateContent.Size = UDim2.new(1, -48, 0, 156)
+	stateContent.BackgroundTransparency = 1
+	stateContent.Parent = statePanel
+
+	local stateContentLayout = Instance.new("UIListLayout")
+	stateContentLayout.FillDirection = Enum.FillDirection.Vertical
+	stateContentLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	stateContentLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	stateContentLayout.Padding = UDim.new(0, 10)
+	stateContentLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	stateContentLayout.Parent = stateContent
+
 	local stateTitle = Instance.new("TextLabel")
 	stateTitle.Name = "Title"
-	stateTitle.AnchorPoint = Vector2.new(0.5, 0.5)
-	stateTitle.Position = UDim2.new(0.5, 0, 0.5, -22)
-	stateTitle.Size = UDim2.new(1, -40, 0, 28)
+	stateTitle.LayoutOrder = 1
+	stateTitle.Size = UDim2.new(1, 0, 0, 28)
 	stateTitle.BackgroundTransparency = 1
 	stateTitle.Text = ""
 	stateTitle.TextColor3 = Color3.fromRGB(45, 45, 45)
@@ -328,13 +484,12 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 	stateTitle.Font = Enum.Font.SourceSansSemibold
 	stateTitle.TextXAlignment = Enum.TextXAlignment.Center
 	stateTitle.TextTruncate = Enum.TextTruncate.AtEnd
-	stateTitle.Parent = statePanel
+	stateTitle.Parent = stateContent
 
 	local stateBody = Instance.new("TextLabel")
 	stateBody.Name = "Body"
-	stateBody.AnchorPoint = Vector2.new(0.5, 0.5)
-	stateBody.Position = UDim2.new(0.5, 0, 0.5, 18)
-	stateBody.Size = UDim2.new(1, -48, 0, 60)
+	stateBody.LayoutOrder = 2
+	stateBody.Size = UDim2.new(1, 0, 0, 76)
 	stateBody.BackgroundTransparency = 1
 	stateBody.Text = ""
 	stateBody.TextColor3 = Color3.fromRGB(90, 90, 90)
@@ -342,8 +497,32 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 	stateBody.Font = Enum.Font.SourceSans
 	stateBody.TextWrapped = true
 	stateBody.TextXAlignment = Enum.TextXAlignment.Center
-	stateBody.TextYAlignment = Enum.TextYAlignment.Top
-	stateBody.Parent = statePanel
+	stateBody.TextYAlignment = Enum.TextYAlignment.Center
+	stateBody.Parent = stateContent
+
+	local stateActions = Instance.new("Frame")
+	stateActions.Name = "Actions"
+	stateActions.LayoutOrder = 3
+	stateActions.Size = UDim2.new(1, 0, 0, 32)
+	stateActions.BackgroundTransparency = 1
+	stateActions.Visible = false
+	stateActions.Parent = stateContent
+
+	local stateActionsLayout = Instance.new("UIListLayout")
+	stateActionsLayout.FillDirection = Enum.FillDirection.Horizontal
+	stateActionsLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+	stateActionsLayout.VerticalAlignment = Enum.VerticalAlignment.Center
+	stateActionsLayout.Padding = UDim.new(0, 8)
+	stateActionsLayout.SortOrder = Enum.SortOrder.LayoutOrder
+	stateActionsLayout.Parent = stateActions
+
+	local stateCancelButton = Button.create({ text = "Cancel", height = 32 })
+	stateCancelButton.Size = UDim2.new(0, 96, 0, 32)
+	stateCancelButton.Parent = stateActions
+
+	local stateConfirmButton = Button.create({ text = "Connect Anyway", height = 32, accent = true })
+	stateConfirmButton.Size = UDim2.new(0, 132, 0, 32)
+	stateConfirmButton.Parent = stateActions
 
 	local self = setmetatable({
 		_plugin = plugin,
@@ -355,24 +534,36 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 		_statePanel = statePanel,
 		_stateTitle = stateTitle,
 		_stateBody = stateBody,
+		_stateActions = stateActions,
+		_stateCancelButton = stateCancelButton,
+		_stateConfirmButton = stateConfirmButton,
 		_exportTab = exportTab,
 		_importTab = importTab,
 		_helperState = helperState,
 		_helperProject = helperProject,
-		_helperAssets = helperAssets,
+		_placeLabel = placeLabel,
+		_placeButton = placeButton,
+		_placeMenu = placeMenu,
 		_connectButton = connectButton,
 		_connected = false,
+		_places = {},
+		_selectedPlaceName = nil,
+		_confirmedPlaceMismatches = {},
 		_refreshHelper = nil,
 		_mode = "Import",
 	}, MainWindow)
 
 	local function showMainUi()
+		placeMenu.Visible = false
+		stateActions.Visible = false
 		tabs.Visible = true
 		content.Visible = true
 		statePanel.Visible = false
 	end
 
 	local function showEmptyState(title: string?, body: string?, issue: boolean?)
+		placeMenu.Visible = false
+		stateActions.Visible = false
 		tabs.Visible = false
 		content.Visible = false
 		if not title or title == "" then
@@ -391,6 +582,139 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 		end
 	end
 
+	local function applyMetadataStatus(metadata: any?)
+		local message = metadataIssueMessage(metadata)
+		if message then
+			helperState.Text = message
+			helperState.TextColor3 = Color3.fromRGB(170, 120, 0)
+		else
+			helperState.Text = titleText
+			helperState.TextColor3 = Color3.fromRGB(20, 130, 70)
+		end
+	end
+
+	local function isMismatchConfirmed(placeName: string?): boolean
+		return typeof(placeName) == "string" and self._confirmedPlaceMismatches[placeName] == true
+	end
+
+	local updatePlaceButton: () -> () = function() end
+
+	local function showPlaceMismatchConfirm(placeName: string, message: string)
+		showEmptyState(
+			"Place mismatch",
+			message .. "\n\nConnect anyway for this Studio session?",
+			true
+		)
+		stateActions.Visible = true
+		stateCancelButton.MouseButton1Click:Once(function()
+			stateActions.Visible = false
+			self._selectedPlaceName = nil
+			helperClient:setPlace(nil)
+			updatePlaceButton()
+			showEmptyState("Choose a place", "Select which configured place this Studio place should sync with.", true)
+		end)
+		stateConfirmButton.MouseButton1Click:Once(function()
+			self._confirmedPlaceMismatches[placeName] = true
+			stateActions.Visible = false
+			helperClient:setPlace(placeName)
+			updatePlaceButton()
+			showMainUi()
+			self:setMode(self._mode)
+		end)
+	end
+
+	updatePlaceButton = function()
+		if not self._connected then
+			placeLabel.Visible = false
+			placeButton.Visible = false
+			placeMenu.Visible = false
+			return
+		end
+
+		placeLabel.Visible = #self._places > 0
+		placeButton.Visible = #self._places > 0
+		local selectedPlace = findPlaceByName(self._places, self._selectedPlaceName)
+		local idText = if selectedPlace and selectedPlace.placeId then "  #" .. tostring(selectedPlace.placeId) else ""
+		placeButton.Text = if self._selectedPlaceName then tostring(self._selectedPlaceName) .. idText else "Choose place"
+		placeButton.AutoButtonColor = #self._places > 0
+		placeButton.BackgroundColor3 = if self._selectedPlaceName then Color3.fromRGB(255, 255, 255) else Color3.fromRGB(255, 248, 224)
+	end
+
+	local setSelectedPlace: ((string?) -> ())?
+
+	local function renderPlaceMenu()
+		for _, child in placeMenu:GetChildren() do
+			if child:IsA("GuiButton") then
+				child:Destroy()
+			end
+		end
+
+		local rowHeight = 28
+		placeMenu.Size = UDim2.new(1, -166, 0, math.min(#self._places, 5) * rowHeight)
+
+		for index, place in self._places do
+			local placeName = tostring(place.name or "")
+			local row = Button.create({ text = "", height = rowHeight })
+			row.Name = "PlaceOption_" .. placeName
+			row.LayoutOrder = index
+			row.Size = UDim2.new(1, 0, 0, rowHeight)
+			row.BackgroundColor3 = if placeName == self._selectedPlaceName then Color3.fromRGB(232, 242, 252) else Color3.fromRGB(255, 255, 255)
+			row.BorderSizePixel = 0
+			row.Text = ""
+			row.ZIndex = 21
+			row.Parent = placeMenu
+
+			if index < #self._places then
+				local separator = Instance.new("Frame")
+				separator.Name = "Separator"
+				separator.AnchorPoint = Vector2.new(0, 1)
+				separator.Position = UDim2.new(0, 8, 1, 0)
+				separator.Size = UDim2.new(1, -16, 0, 1)
+				separator.BackgroundColor3 = Color3.fromRGB(230, 230, 230)
+				separator.BorderSizePixel = 0
+				separator.ZIndex = 22
+				separator.Parent = row
+			end
+
+			local label = createLabel(placeName, 13, placeName == self._selectedPlaceName)
+			label.Position = UDim2.new(0, 10, 0, 0)
+			label.Size = UDim2.new(1, -104, 1, 0)
+			label.TextColor3 = Color3.fromRGB(35, 35, 35)
+			label.ZIndex = 22
+			label.Parent = row
+
+			local placeIdLabel = createLabel(if place.placeId then "#" .. tostring(place.placeId) else "manual", 12, false)
+			placeIdLabel.Position = UDim2.new(1, -96, 0, 0)
+			placeIdLabel.Size = UDim2.new(0, 86, 1, 0)
+			placeIdLabel.TextXAlignment = Enum.TextXAlignment.Right
+			placeIdLabel.TextColor3 = if place.placeId then Color3.fromRGB(90, 90, 90) else Color3.fromRGB(170, 120, 0)
+			placeIdLabel.ZIndex = 22
+			placeIdLabel.Parent = row
+
+			row.MouseButton1Click:Connect(function()
+				placeMenu.Visible = false
+				if setSelectedPlace then
+					setSelectedPlace(placeName)
+				end
+				local mismatch = placeIdMismatch(findPlaceByName(self._places, self._selectedPlaceName))
+				if mismatch and not isMismatchConfirmed(self._selectedPlaceName) then
+					showPlaceMismatchConfirm(placeName, mismatch)
+				elseif self._selectedPlaceName then
+					showMainUi()
+					self:setMode(self._mode)
+				else
+					showEmptyState("Choose a place", "Select which configured place this Studio place should sync with.", true)
+				end
+			end)
+		end
+	end
+
+	setSelectedPlace = function(placeName: string?)
+		self._selectedPlaceName = placeName
+		helperClient:setPlace(placeName)
+		updatePlaceButton()
+	end
+
 	local function refreshHelper(showStatus: boolean?)
 		if showStatus then
 			self._connected = false
@@ -401,15 +725,29 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 		local helperStatus = helperClient:getStatus()
 		if helperStatus.ok then
 			self._connected = true
-			showMainUi()
-			helperState.Text = titleText
-			helperState.TextColor3 = Color3.fromRGB(20, 130, 70)
+			self._places = if typeof(helperStatus.places) == "table" then helperStatus.places else {}
+			if not self._selectedPlaceName or findPlaceIndex(self._places, self._selectedPlaceName) == 0 then
+				self._selectedPlaceName = chooseDefaultPlace(self._places)
+			end
+			helperClient:setPlace(self._selectedPlaceName)
+			applyMetadataStatus(helperStatus.metadata)
 			helperProject.Text = "Project: " .. tostring(helperStatus.projectRoot or "-")
-			helperAssets.Text = "Assets: " .. tostring(helperStatus.assetCount or 0)
+			updatePlaceButton()
 			connectButton.Text = "Disconnect"
 			connectButton.BackgroundColor3 = Color3.fromRGB(225, 225, 225)
 			connectButton.BorderColor3 = Color3.fromRGB(150, 150, 150)
 			connectButton.TextColor3 = Color3.fromRGB(35, 35, 35)
+			local mismatch = placeIdMismatch(findPlaceByName(self._places, self._selectedPlaceName))
+			if not self._selectedPlaceName and #self._places > 1 then
+				helperState.TextColor3 = Color3.fromRGB(170, 120, 0)
+				showEmptyState("Choose a place", "Select which configured place this Studio place should sync with.", true)
+				return
+			elseif mismatch and not isMismatchConfirmed(self._selectedPlaceName) then
+				helperState.TextColor3 = Color3.fromRGB(170, 120, 0)
+				showPlaceMismatchConfirm(self._selectedPlaceName :: string, mismatch)
+				return
+			end
+			showMainUi()
 			self:setMode(self._mode)
 		else
 			self._connected = false
@@ -429,7 +767,11 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 			helperState.Text = titleText
 			helperState.TextColor3 = Color3.fromRGB(150, 74, 28)
 			helperProject.Text = "Project: -"
-			helperAssets.Text = "Offline"
+			self._places = {}
+			self._selectedPlaceName = nil
+			self._confirmedPlaceMismatches = {}
+			helperClient:setPlace(nil)
+			updatePlaceButton()
 			connectButton.Text = "Connect"
 			connectButton.BackgroundColor3 = Color3.fromRGB(40, 105, 170)
 			connectButton.BorderColor3 = Color3.fromRGB(28, 82, 138)
@@ -442,6 +784,18 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 		plugin:SetSetting(Settings.WindowOpenSetting, widget.Enabled)
 		if widget.Enabled then
 			refreshHelper(false)
+		end
+	end)
+
+	task.spawn(function()
+		while widget.Parent do
+			task.wait(4)
+			if widget.Enabled and self._connected then
+				local helperStatus = helperClient:getStatus()
+				if helperStatus.ok then
+					applyMetadataStatus(helperStatus.metadata)
+				end
+			end
 		end
 	end)
 
@@ -460,7 +814,11 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 			helperState.Text = titleText
 			helperState.TextColor3 = Color3.fromRGB(90, 90, 90)
 			helperProject.Text = "Project: -"
-			helperAssets.Text = "Disconnected"
+			self._places = {}
+			self._selectedPlaceName = nil
+			self._confirmedPlaceMismatches = {}
+			helperClient:setPlace(nil)
+			updatePlaceButton()
 			connectButton.Text = "Connect"
 			connectButton.BackgroundColor3 = Color3.fromRGB(40, 105, 170)
 			connectButton.BorderColor3 = Color3.fromRGB(28, 82, 138)
@@ -469,6 +827,15 @@ function MainWindow.new(plugin: Plugin, exportService: any, importService: any, 
 		end
 
 		refreshHelper(true)
+	end)
+
+	placeButton.MouseButton1Click:Connect(function()
+		if not self._connected or #self._places == 0 then
+			return
+		end
+
+		renderPlaceMenu()
+		placeMenu.Visible = not placeMenu.Visible
 	end)
 
 	self._exportView = ExportView.create(exportService, setStatus, function(newCount: number, changedCount: number)

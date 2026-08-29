@@ -2,15 +2,20 @@
 
 local Settings = {
 	PluginName = "Refab",
-	PluginVersion = "1.1.2",
+	PluginVersion = "1.2.0",
 	ToolbarName = "Refab",
 	ButtonText = "Refab",
 	ButtonTooltip = "Open Refab asset packaging tools",
 	WidgetId = "Refab_MainWindow",
 	WindowOpenSetting = "RefabWindowOpen",
 	HelperBaseUrl = "http://127.0.0.1:34874",
-	AssetsRootFolder = "assets",
+	-- Roblox texture id for the asset tree disclosure arrow. Local png files are
+	-- kept in source, but Rojo does not embed them into plugin builds.
+	AssetListArrowImage = "",
 	Attributes = {
+		Metadata = "Refab",
+	},
+	LegacyAttributes = {
 		AssetId = "RefabAssetId",
 		SourcePath = "RefabSourcePath",
 		TargetPath = "RefabTargetPath",
