@@ -526,16 +526,14 @@ impl App {
                         });
                     }
                 }
-            } else if is_sidecar_file(absolute) {
-                if asset_path_from_sidecar(absolute).is_none() {
-                    orphan += 1;
-                    issues.push(MetadataIssue {
-                        kind: "orphan".to_owned(),
-                        source: None,
-                        metadata_path: Some(self.source_from_absolute_path(absolute)?),
-                        message: "Metadata file has no matching .rbxm or .rbxmx asset.".to_owned(),
-                    });
-                }
+            } else if is_sidecar_file(absolute) && asset_path_from_sidecar(absolute).is_none() {
+                orphan += 1;
+                issues.push(MetadataIssue {
+                    kind: "orphan".to_owned(),
+                    source: None,
+                    metadata_path: Some(self.source_from_absolute_path(absolute)?),
+                    message: "Metadata file has no matching .rbxm or .rbxmx asset.".to_owned(),
+                });
             }
         }
 
