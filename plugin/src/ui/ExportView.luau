@@ -29,7 +29,7 @@ local function countAssets(assets: {AssetDefinition.AssetDefinition}): (number, 
 	for _, asset in assets do
 		if asset.status == "New" then
 			newCount += 1
-		elseif asset.status == "Changed" or asset.status == "Moved" then
+		elseif asset.status == "Changed" or asset.status == "Moved" or asset.status == "Deleted" then
 			changedCount += 1
 		end
 	end
@@ -71,15 +71,19 @@ function ExportView.create(exportService: any, setStatus: (string, boolean?) -> 
 	rowLayout.Parent = row
 
 	local refreshButton = createToolbarButton("Rescan")
-	refreshButton.Size = UDim2.new(0.5, -4, 0, 26)
+	refreshButton.Size = UDim2.new(0.28, -4, 0, 26)
 	refreshButton.Parent = row
 
+	local syncAllButton = createToolbarButton("Sync All")
+	syncAllButton.Size = UDim2.new(0.32, -4, 0, 26)
+	syncAllButton.Parent = row
+
 	local selectAllButton = createToolbarButton("All")
-	selectAllButton.Size = UDim2.new(0.25, -4, 0, 26)
+	selectAllButton.Size = UDim2.new(0.2, -4, 0, 26)
 	selectAllButton.Parent = row
 
 	local deselectAllButton = createToolbarButton("None")
-	deselectAllButton.Size = UDim2.new(0.25, -4, 0, 26)
+	deselectAllButton.Size = UDim2.new(0.2, -4, 0, 26)
 	deselectAllButton.Parent = row
 
 	local exportButton = Button.create({ text = "SAVE TO LOCAL", height = 42, accent = true })
@@ -160,10 +164,10 @@ function ExportView.create(exportService: any, setStatus: (string, boolean?) -> 
 		end
 	end
 
-	local function getStagedChangedAssets(): {AssetDefinition.AssetDefinition}
+	local function getStagedRiskAssets(): {AssetDefinition.AssetDefinition}
 		local changed = {}
 		for _, asset in assets do
-			if asset.selected and asset.status == "Changed" then
+			if asset.selected and (asset.status == "Changed" or asset.status == "Deleted") then
 				table.insert(changed, asset)
 			end
 		end
@@ -180,7 +184,7 @@ function ExportView.create(exportService: any, setStatus: (string, boolean?) -> 
 		end
 	end
 
-	local function showChangedConfirm(changedAssets: {AssetDefinition.AssetDefinition})
+	local function showRiskConfirm(changedAssets: {AssetDefinition.AssetDefinition})
 		local preview = {}
 		for index, asset in changedAssets do
 			if index > 3 then
@@ -189,7 +193,8 @@ function ExportView.create(exportService: any, setStatus: (string, boolean?) -> 
 			end
 			table.insert(preview, asset.assetPath)
 		end
-		dialogBody.Text = "Saving changed Roblox assets will overwrite matching local package files.\n\n" .. table.concat(preview, "\n")
+		dialogTitle.Text = "Save staged changes?"
+		dialogBody.Text = "Saving these changes may overwrite or delete matching local package files.\n\n" .. table.concat(preview, "\n")
 		modal.Visible = true
 	end
 
@@ -199,6 +204,10 @@ function ExportView.create(exportService: any, setStatus: (string, boolean?) -> 
 	end
 
 	refreshButton.MouseButton1Click:Connect(refresh)
+	syncAllButton.MouseButton1Click:Connect(function()
+		assets = exportService:getAllPlaceAssets()
+		render()
+	end)
 	Selection.SelectionChanged:Connect(refresh)
 
 	selectAllButton.MouseButton1Click:Connect(function()
@@ -228,9 +237,9 @@ function ExportView.create(exportService: any, setStatus: (string, boolean?) -> 
 	end)
 
 	exportButton.MouseButton1Click:Connect(function()
-		local changedAssets = getStagedChangedAssets()
-		if #changedAssets > 0 then
-			showChangedConfirm(changedAssets)
+		local riskAssets = getStagedRiskAssets()
+		if #riskAssets > 0 then
+			showRiskConfirm(riskAssets)
 			return
 		end
 		saveSelected()

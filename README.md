@@ -67,13 +67,14 @@ Use this when local content files should update the open place.
 2. Open Roblox Studio.
 3. Open the Refab plugin.
 4. Use `To Roblox`.
-5. Review new, changed, and moved assets in the tree.
+5. Review new, changed, moved, and deleted assets in the tree.
 6. Select the assets or folders you want.
 7. Click `Apply`.
 
 Changed content replaces the matching Instance. New content is inserted into the
 matching Roblox service. Moved content keeps the same Refab id when metadata can
-be matched safely.
+be matched safely. Deleted local files can be staged to remove their matching
+managed Instances from the place.
 
 ## Sync To Local
 
@@ -86,12 +87,13 @@ Use this when selected Studio Instances should become local content files.
 1. Select Instances in Explorer.
 2. Open the Refab plugin.
 3. Use `To Local`.
-4. Review the selected asset tree.
+4. Review the selected asset tree, or use `Sync All` to scan the whole place.
 5. Select the assets or folders you want.
 6. Click `SAVE TO LOCAL`.
 
 Refab writes the selected Instance tree into the active place folder and updates
-its local `.refab.json` metadata.
+its local `.refab.json` metadata. In `Sync All`, folders are treated as path
+containers and Refab syncs the model/UI/content assets inside them.
 
 ## Refab CLI
 
@@ -239,7 +241,7 @@ Add Refab to `rokit.toml`:
 
 ```toml
 [tools]
-refab = "stupeak/refab@1.2.0"
+refab = "stupeak/refab@1.2.1"
 ```
 
 Then install it:

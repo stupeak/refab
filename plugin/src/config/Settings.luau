@@ -2,7 +2,7 @@
 
 local Settings = {
 	PluginName = "Refab",
-	PluginVersion = "1.2.0",
+	PluginVersion = "1.2.1",
 	ToolbarName = "Refab",
 	ButtonText = "Refab",
 	ButtonTooltip = "Open Refab asset packaging tools",

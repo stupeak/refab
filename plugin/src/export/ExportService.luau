@@ -9,6 +9,7 @@ local AssetRegistry = require(script.Parent.Parent.core.AssetRegistry)
 local Base64 = require(script.Parent.Parent.core.Base64)
 local AssetPathResolver = require(script.Parent.Parent.core.AssetPathResolver)
 local AssetValidator = require(script.Parent.Parent.core.AssetValidator)
+local AssetScope = require(script.Parent.Parent.core.AssetScope)
 
 export type ExportResult = {
 	ok: boolean,
@@ -55,61 +56,145 @@ local function helperStatusToAssetStatus(status: string?): AssetDefinition.Asset
 	return "Ready"
 end
 
+local function normalizeSource(source: string): string
+	return AssetPathResolver.fileNameToAssetPath(source)
+end
+
+local function isMetadataAssetId(assetId: string?, source: string): boolean
+	return typeof(assetId) == "string" and assetId ~= "" and assetId ~= source
+end
+
+local function buildAssetFromInstance(self: any, instance: Instance): AssetDefinition.AssetDefinition
+	local ok, validationMessage = AssetValidator.validateExportInstance(instance)
+	local resolved, assetPath, parentPathOrMessage = AssetPathResolver.instanceToAssetPath(instance)
+
+	if ok and resolved and assetPath and parentPathOrMessage then
+		local assetId = AssetRegistry.getAssetId(instance)
+		local previousSourcePath = AssetRegistry.getSourcePath(instance)
+		local fullPath = self._projectSettings:resolveAssetPath(assetPath)
+		local asset = AssetDefinition.fromInstance(instance, assetPath, parentPathOrMessage, fullPath, assetId)
+		local comparePath = if assetId and previousSourcePath then previousSourcePath else assetPath
+		local serializeOk, serializedOrError = AssetRegistry.withSerializableMetadata(instance, comparePath, function()
+			return SerializationService:SerializeInstancesAsync({ instance })
+		end)
+		if serializeOk and typeof(serializedOrError) == "buffer" then
+			local encoded = Base64.encode(buffer.tostring(serializedOrError :: buffer))
+			if assetId and previousSourcePath and previousSourcePath ~= assetPath then
+				asset.status = "Moved"
+				asset.managed = true
+				asset.message = "Moved from " .. previousSourcePath
+			else
+				local compare = self._helperClient:compareAsset({
+					source = assetPath,
+					dataBase64 = encoded,
+				})
+				if compare.ok then
+					asset.status = helperStatusToAssetStatus(compare.status)
+					asset.managed = asset.status ~= "New"
+					asset.message = if compare.hash then "sha256 " .. string.sub(compare.hash, 1, 12) else nil
+				else
+					asset.status = "Warning"
+					asset.message = "Unable to compare with local library."
+				end
+			end
+		else
+			asset.status = "Warning"
+			asset.message = "Unable to serialize asset for compare."
+		end
+		return asset
+	end
+
+	return {
+		id = instance:GetDebugId(0),
+		name = instance.Name,
+		className = instance.ClassName,
+		instance = instance,
+		assetPath = "",
+		fullAssetPath = "",
+		parentPath = "",
+		assetId = nil,
+		managed = false,
+		selected = false,
+		status = "Error",
+		message = validationMessage or parentPathOrMessage or "Unsupported asset.",
+		sourceFile = nil,
+	}
+end
+
+local function collectSyncInstances(root: Instance, output: {Instance})
+	for _, child in root:GetChildren() do
+		if child.ClassName == "Folder" then
+			collectSyncInstances(child, output)
+		else
+			table.insert(output, child)
+		end
+	end
+end
+
 function ExportService:getSelectionAssets(): {AssetDefinition.AssetDefinition}
 	local assets = {}
 
 	for _, instance in Selection:Get() do
-		local ok, validationMessage = AssetValidator.validateExportInstance(instance)
-		local resolved, assetPath, parentPathOrMessage = AssetPathResolver.instanceToAssetPath(instance)
+		table.insert(assets, buildAssetFromInstance(self, instance))
+	end
 
-		if ok and resolved and assetPath and parentPathOrMessage then
-			local assetId = AssetRegistry.getAssetId(instance)
-			local previousSourcePath = AssetRegistry.getSourcePath(instance)
-			local fullPath = self._projectSettings:resolveAssetPath(assetPath)
-			local asset = AssetDefinition.fromInstance(instance, assetPath, parentPathOrMessage, fullPath, assetId)
-			local comparePath = if assetId and previousSourcePath then previousSourcePath else assetPath
-			local serializeOk, serializedOrError = AssetRegistry.withSerializableMetadata(instance, comparePath, function()
-				return SerializationService:SerializeInstancesAsync({ instance })
-			end)
-			if serializeOk and typeof(serializedOrError) == "buffer" then
-				local encoded = Base64.encode(buffer.tostring(serializedOrError :: buffer))
-				if assetId and previousSourcePath and previousSourcePath ~= assetPath then
-					asset.status = "Moved"
-					asset.managed = true
-					asset.message = "Moved from " .. previousSourcePath
-				else
-					local compare = self._helperClient:compareAsset({
-						source = assetPath,
-						dataBase64 = encoded,
-					})
-					if compare.ok then
-						asset.status = helperStatusToAssetStatus(compare.status)
-						asset.managed = asset.status ~= "New"
-						asset.message = if compare.hash then "sha256 " .. string.sub(compare.hash, 1, 12) else nil
-					else
-						asset.status = "Warning"
-						asset.message = "Unable to compare with local library."
-					end
-				end
-			else
-				asset.status = "Warning"
-				asset.message = "Unable to serialize selection for compare."
+	return assets
+end
+
+function ExportService:getAllPlaceAssets(): {AssetDefinition.AssetDefinition}
+	local instances = {}
+	for _, rootName in AssetScope.getSupportedRootNames() do
+		local root = game:FindFirstChild(rootName)
+		if root then
+			collectSyncInstances(root, instances)
+		end
+	end
+
+	local assets = {}
+	local robloxSources: {[string]: boolean} = {}
+	local robloxAssetIds: {[string]: boolean} = {}
+
+	for _, instance in instances do
+		local asset = buildAssetFromInstance(self, instance)
+		if asset.assetPath ~= "" then
+			robloxSources[normalizeSource(asset.assetPath)] = true
+			if asset.assetId then
+				robloxAssetIds[asset.assetId] = true
 			end
+		end
+		if asset.status ~= "Ready" then
 			table.insert(assets, asset)
-		else
+		end
+	end
+
+	local ok, helperAssets = self._helperClient:listAssets()
+	if ok then
+		for _, helperAsset in helperAssets do
+			local source = helperAsset.source
+			local helperAssetId = helperAsset.id
+			if robloxSources[normalizeSource(source)] then
+				continue
+			end
+			if isMetadataAssetId(helperAssetId, source) and robloxAssetIds[helperAssetId :: string] then
+				continue
+			end
+			if not isMetadataAssetId(helperAssetId, source) then
+				continue
+			end
+
 			table.insert(assets, {
-				id = instance:GetDebugId(0),
-				name = instance.Name,
-				className = instance.ClassName,
-				instance = instance,
-				assetPath = "",
-				fullAssetPath = "",
-				parentPath = "",
-				assetId = nil,
-				managed = false,
-				selected = false,
-				status = "Error",
-				message = validationMessage or parentPathOrMessage or "Unsupported asset.",
+				id = source,
+				name = helperAsset.name,
+				className = helperAsset.className or "rbxm",
+				instance = nil,
+				assetPath = source,
+				fullAssetPath = source,
+				parentPath = AssetPathResolver.fileNameToParentPath(source),
+				assetId = helperAssetId,
+				managed = true,
+				selected = true,
+				status = "Deleted",
+				message = "Roblox Instance was deleted.",
 				sourceFile = nil,
 			})
 		end
@@ -171,6 +256,16 @@ function ExportService:exportSelected(assets: {AssetDefinition.AssetDefinition})
 			local localHash = if writeResult.asset then writeResult.asset.hash else nil
 			AssetRegistry.register(asset.instance, asset.assetPath, localHash)
 
+			exported += 1
+		elseif asset.selected and asset.status == "Deleted" then
+			local deleteResult = self._helperClient:deleteAsset(asset.assetPath)
+			if not deleteResult.ok then
+				return {
+					ok = false,
+					message = "Failed to delete local asset " .. asset.name .. ": " .. tostring(deleteResult.message),
+					count = exported,
+				}
+			end
 			exported += 1
 		end
 	end

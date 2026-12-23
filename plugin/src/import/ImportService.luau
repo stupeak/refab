@@ -91,6 +91,27 @@ local function findManagedInstanceByAssetId(assetId: string): Instance?
 	return nil
 end
 
+local function normalizeSource(source: string): string
+	return AssetPathResolver.fileNameToAssetPath(source)
+end
+
+local function collectManagedInstances(): {Instance}
+	local instances = {}
+	for _, rootName in AssetScope.getSupportedRootNames() do
+		local root = game:FindFirstChild(rootName)
+		if not root then
+			continue
+		end
+
+		for _, instance in root:GetDescendants() do
+			if AssetRegistry.isManaged(instance) then
+				table.insert(instances, instance)
+			end
+		end
+	end
+	return instances
+end
+
 local function isMetadataAssetId(assetId: string?, source: string): boolean
 	return typeof(assetId) == "string" and assetId ~= "" and assetId ~= source
 end
@@ -211,8 +232,15 @@ function ImportService:listHelperAssets(): ({AssetDefinition.AssetDefinition}, s
 	end
 
 	local assets = {}
+	local localSources: {[string]: boolean} = {}
+	local localAssetIds: {[string]: boolean} = {}
 	for _, helperAsset in helperAssets do
 		local source = helperAsset.source
+		localSources[normalizeSource(source)] = true
+		local helperAssetId = helperAsset.id
+		if isMetadataAssetId(helperAssetId, source) then
+			localAssetIds[helperAssetId :: string] = true
+		end
 		local parentPath = AssetPathResolver.fileNameToParentPath(source)
 
 		if not AssetScope.isAssetPathInSupportedRoot(source) then
@@ -274,6 +302,38 @@ function ImportService:listHelperAssets(): ({AssetDefinition.AssetDefinition}, s
 		table.insert(assets, asset)
 	end
 
+	for _, instance in collectManagedInstances() do
+		local sourcePath = AssetRegistry.getSourcePath(instance)
+		if not sourcePath then
+			continue
+		end
+
+		if localSources[normalizeSource(sourcePath)] then
+			continue
+		end
+		local assetId = AssetRegistry.getAssetId(instance)
+		if assetId and localAssetIds[assetId] then
+			continue
+		end
+
+		local parentPath = AssetPathResolver.fileNameToParentPath(sourcePath)
+		table.insert(assets, {
+			id = instance:GetDebugId(0),
+			name = instance.Name,
+			className = instance.ClassName,
+			instance = instance,
+			assetPath = sourcePath,
+			fullAssetPath = sourcePath,
+			parentPath = parentPath,
+			assetId = assetId,
+			managed = true,
+			selected = true,
+			status = "Deleted",
+			message = "Local file was deleted.",
+			sourceFile = nil,
+		})
+	end
+
 	if #assets == 0 and #helperAssets > 0 then
 		return assets, "No local changes to apply."
 	end
@@ -302,6 +362,16 @@ function ImportService:importSelectedFromHelper(assets: {AssetDefinition.AssetDe
 	local failures = {}
 
 	for _, asset in selectedAssets do
+		if asset.status == "Deleted" then
+			if asset.instance and asset.instance.Parent then
+				asset.instance:Destroy()
+				imported += 1
+			else
+				appendFailure(failures, asset.assetPath, "Matching Roblox Instance was not found.")
+			end
+			continue
+		end
+
 		local readOk, dataBase64, helperAsset, readMessage = self._helperClient:readAsset(asset.assetPath)
 		if not readOk or not dataBase64 then
 			appendFailure(failures, asset.assetPath, readMessage or "Failed to read file from Refab CLI.")

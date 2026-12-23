@@ -27,6 +27,8 @@ local function statusColor(status: AssetDefinition.AssetStatus): Color3
 		return Color3.fromRGB(180, 128, 24)
 	elseif status == "Moved" then
 		return Color3.fromRGB(42, 111, 176)
+	elseif status == "Deleted" then
+		return Color3.fromRGB(190, 72, 72)
 	elseif status == "Warning" then
 		return Color3.fromRGB(150, 98, 32)
 	end
@@ -40,6 +42,8 @@ local function statusBackground(status: AssetDefinition.AssetStatus): Color3
 		return Color3.fromRGB(255, 241, 202)
 	elseif status == "Moved" then
 		return Color3.fromRGB(224, 239, 255)
+	elseif status == "Deleted" then
+		return Color3.fromRGB(255, 232, 232)
 	elseif status == "Error" then
 		return Color3.fromRGB(255, 230, 214)
 	end
@@ -274,6 +278,8 @@ local function statusRank(status: AssetDefinition.AssetStatus): number
 		return 5
 	elseif status == "Moved" then
 		return 4
+	elseif status == "Deleted" then
+		return 4
 	elseif status == "New" then
 		return 3
 	elseif status == "Warning" then
@@ -289,6 +295,8 @@ local function statusBadgeText(status: AssetDefinition.AssetStatus): string
 		return "CHANGED"
 	elseif status == "Moved" then
 		return "MOVED"
+	elseif status == "Deleted" then
+		return "DELETED"
 	elseif status == "Error" then
 		return "ISSUE"
 	elseif status == "Warning" then

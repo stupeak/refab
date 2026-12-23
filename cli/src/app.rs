@@ -91,6 +91,11 @@ impl App {
     pub fn discover_configured(start: PathBuf) -> Result<Self> {
         let project_root = find_project_root(&start);
         let config = load_or_create_config(&project_root)?;
+        if config.places.is_empty() {
+            return Err(anyhow!(
+                "refab.toml has no places configured. Add at least one [places.<name>] entry."
+            ));
+        }
 
         Ok(Self {
             place_root: project_root.clone(),
@@ -120,6 +125,11 @@ impl App {
 
     pub fn with_latest_config(&self) -> Result<Self> {
         let config = load_or_create_config(&self.project_root)?;
+        if config.places.is_empty() {
+            return Err(anyhow!(
+                "refab.toml has no places configured. Add at least one [places.<name>] entry."
+            ));
+        }
         let active_place = self
             .active_place
             .as_ref()
@@ -435,6 +445,58 @@ impl App {
         })
     }
 
+    pub fn repair_runtime_metadata(&self) -> Result<RepairReport> {
+        if self.all_places {
+            let mut checked = 0;
+            let mut missing = 0;
+            let mut orphan = 0;
+            let mut invalid = 0;
+            let mut changed = 0;
+            let mut created = 0;
+            let mut updated = 0;
+            let mut assets = Vec::new();
+
+            for place in &self.places {
+                let place_app = Self {
+                    project_root: self.project_root.clone(),
+                    place_root: self.project_root.join(&place.root),
+                    active_place: Some(place.clone()),
+                    places: self.places.clone(),
+                    all_places: false,
+                };
+                let report = place_app.repair_runtime_metadata()?;
+                checked += report.checked;
+                missing += report.missing;
+                orphan += report.orphan;
+                invalid += report.invalid;
+                changed += report.changed;
+                created += report.created;
+                updated += report.updated;
+                assets.extend(report.assets);
+            }
+
+            assets.sort_by(|a, b| a.source.cmp(&b.source));
+            return Ok(RepairReport {
+                ok: true,
+                checked,
+                missing,
+                orphan,
+                invalid,
+                changed,
+                created,
+                updated,
+                assets,
+            });
+        }
+
+        let diagnostics = self.check_metadata()?;
+        let report = self.repair_metadata(false)?;
+        if diagnostics.missing == 0 && diagnostics.invalid == 0 {
+            self.delete_orphan_sidecars(&diagnostics)?;
+        }
+        Ok(report)
+    }
+
     pub fn check_metadata(&self) -> Result<MetadataDiagnostics> {
         if self.all_places {
             let mut checked = 0;
@@ -628,6 +690,22 @@ impl App {
         }
 
         guarded_raw_path(&self.place_root, PathBuf::from(source))
+    }
+
+    fn delete_orphan_sidecars(&self, diagnostics: &MetadataDiagnostics) -> Result<()> {
+        for issue in &diagnostics.issues {
+            if issue.kind != "orphan" {
+                continue;
+            }
+            let Some(metadata_path) = &issue.metadata_path else {
+                continue;
+            };
+            let absolute = self.raw_absolute_path(metadata_path)?;
+            if is_sidecar_file(&absolute) && absolute.exists() {
+                fs::remove_file(&absolute)?;
+            }
+        }
+        Ok(())
     }
 }
 

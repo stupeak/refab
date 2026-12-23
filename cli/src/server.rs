@@ -117,7 +117,7 @@ impl RuntimeState {
         let mut cached = self.metadata.lock().expect("metadata mutex poisoned");
         if self.metadata_dirty.swap(false, Ordering::Relaxed) || cached.is_none() {
             let app = app.with_latest_config()?;
-            app.repair_metadata(false)?;
+            app.repair_runtime_metadata()?;
             *cached = Some(serde_json::to_value(app.check_metadata()?)?);
         }
         Ok(cached

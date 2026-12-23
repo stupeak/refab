@@ -38,9 +38,7 @@ impl RefabConfig {
 
 pub fn load_or_create_config(project_root: &Path) -> Result<RefabConfig> {
     if let Some(config) = RefabConfig::from_project_root(project_root)? {
-        if !config.places.is_empty() {
-            return Ok(config);
-        }
+        return Ok(config);
     }
 
     let config = discover_config(project_root)?;

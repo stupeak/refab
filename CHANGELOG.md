@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.2.1
+
+- Fixed runtime metadata repair so deleting a local `.rbxm` also removes its
+  leftover `.refab.json` sidecar when there is no matching move or rename.
+- Fixed `refab.toml` handling so existing config files are only read, never
+  auto-rewritten. Refab only creates `refab.toml` when the file does not exist.
+- Added `Deleted` as a sync state so local deletions can remove matching managed
+  Roblox Instances, and full-place To Local sync can remove matching local files.
+- Added a `Sync All` action in To Local to scan supported place roots without
+  relying on the current Explorer selection.
+
 ## v1.2.0
 
 - Switched Refab identity tracking to lightweight JSON metadata on both sides:

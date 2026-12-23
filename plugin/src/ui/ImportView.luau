@@ -27,7 +27,7 @@ local function countAssets(assets: {AssetDefinition.AssetDefinition}): (number, 
 	for _, asset in assets do
 		if asset.status == "New" then
 			newCount += 1
-		elseif asset.status == "Changed" or asset.status == "Moved" then
+		elseif asset.status == "Changed" or asset.status == "Moved" or asset.status == "Deleted" then
 			changedCount += 1
 		end
 	end
@@ -158,10 +158,10 @@ function ImportView.create(importService: any, setStatus: (string, boolean?) -> 
 		end
 	end
 
-	local function getStagedChangedAssets(): {AssetDefinition.AssetDefinition}
+	local function getStagedRiskAssets(): {AssetDefinition.AssetDefinition}
 		local changed = {}
 		for _, asset in assets do
-			if asset.selected and asset.status == "Changed" then
+			if asset.selected and (asset.status == "Changed" or asset.status == "Deleted") then
 				table.insert(changed, asset)
 			end
 		end
@@ -178,7 +178,7 @@ function ImportView.create(importService: any, setStatus: (string, boolean?) -> 
 		end
 	end
 
-	local function showChangedConfirm(changedAssets: {AssetDefinition.AssetDefinition})
+	local function showRiskConfirm(changedAssets: {AssetDefinition.AssetDefinition})
 		local preview = {}
 		for index, asset in changedAssets do
 			if index > 3 then
@@ -187,7 +187,8 @@ function ImportView.create(importService: any, setStatus: (string, boolean?) -> 
 			end
 			table.insert(preview, asset.assetPath)
 		end
-		dialogBody.Text = "Applying changed local assets will overwrite the matching Instances in the place with the file version.\n\n" .. table.concat(preview, "\n")
+		dialogTitle.Text = "Apply staged changes?"
+		dialogBody.Text = "Applying these changes may overwrite or delete matching Instances in the place.\n\n" .. table.concat(preview, "\n")
 		modal.Visible = true
 	end
 
@@ -229,9 +230,9 @@ function ImportView.create(importService: any, setStatus: (string, boolean?) -> 
 	end)
 
 	importButton.MouseButton1Click:Connect(function()
-		local changedAssets = getStagedChangedAssets()
-		if #changedAssets > 0 then
-			showChangedConfirm(changedAssets)
+		local riskAssets = getStagedRiskAssets()
+		if #riskAssets > 0 then
+			showRiskConfirm(riskAssets)
 			return
 		end
 		applySelected()

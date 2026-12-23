@@ -319,6 +319,65 @@ root = "places/default"
 }
 
 #[test]
+fn runtime_repair_deletes_sidecar_after_asset_delete() {
+    let root = temp_project();
+    fs::write(
+        root.join("refab.toml"),
+        r#"
+[places.default]
+root = "places/default"
+"#,
+    )
+    .unwrap();
+    let workspace = root.join("places").join("default").join("Workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let asset_path = workspace.join("Car.rbxm");
+    fs::write(&asset_path, b"car").unwrap();
+
+    let app = App::discover_configured(root.clone()).unwrap();
+    app.repair_metadata(false).unwrap();
+    let metadata_path = sidecar_path(&asset_path);
+    assert!(metadata_path.exists());
+
+    fs::remove_file(&asset_path).unwrap();
+    app.repair_runtime_metadata().unwrap();
+
+    assert!(!metadata_path.exists());
+    assert!(app.check_metadata().unwrap().ok);
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn repair_command_keeps_orphan_sidecar_after_asset_delete() {
+    let root = temp_project();
+    fs::write(
+        root.join("refab.toml"),
+        r#"
+[places.default]
+root = "places/default"
+"#,
+    )
+    .unwrap();
+    let workspace = root.join("places").join("default").join("Workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    let asset_path = workspace.join("Car.rbxm");
+    fs::write(&asset_path, b"car").unwrap();
+
+    let app = App::discover_configured(root.clone()).unwrap();
+    app.repair_metadata(false).unwrap();
+    let metadata_path = sidecar_path(&asset_path);
+    fs::remove_file(&asset_path).unwrap();
+
+    let report = app.repair_metadata(false).unwrap();
+
+    assert_eq!(report.orphan, 1);
+    assert!(metadata_path.exists());
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn repair_does_not_guess_rename_when_multiple_orphans_match_hash() {
     let root = temp_project();
     fs::write(
@@ -490,6 +549,35 @@ fn creates_refab_config_from_root_project_files() {
     assert!(written.contains("[places.lobby]"));
     assert!(written.contains("root = \"places/lobby\""));
     assert!(!written.contains("project ="));
+
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn load_config_does_not_rewrite_existing_refab_toml() {
+    let root = std::env::temp_dir().join(format!(
+        "refab-existing-config-test-{}",
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(root.join("places").join("lobby")).unwrap();
+    fs::create_dir_all(root.join("places").join("gameplay")).unwrap();
+    fs::write(root.join("lobby.project.json"), "{}").unwrap();
+    fs::write(root.join("gameplay.project.json"), "{}").unwrap();
+    let original = r#"
+[places.lobby]
+root = "places/lobby"
+"#;
+    fs::write(root.join(CONFIG_FILE), original).unwrap();
+
+    let config = load_or_create_config(&root).unwrap();
+    let written = fs::read_to_string(root.join(CONFIG_FILE)).unwrap();
+
+    assert_eq!(config.places.len(), 1);
+    assert_eq!(config.places[0].name, "lobby");
+    assert_eq!(written, original);
 
     fs::remove_dir_all(root).unwrap();
 }

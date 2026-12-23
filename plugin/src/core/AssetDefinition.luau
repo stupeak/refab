@@ -1,6 +1,6 @@
 --!strict
 
-export type AssetStatus = "Ready" | "New" | "Changed" | "Moved" | "Warning" | "Error"
+export type AssetStatus = "Ready" | "New" | "Changed" | "Moved" | "Deleted" | "Warning" | "Error"
 
 export type AssetDefinition = {
 	id: string,
